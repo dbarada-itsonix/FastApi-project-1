@@ -1,6 +1,6 @@
 # IT Sonix People Tracker
 
-A FastAPI backend to remember people you've met at IT Sonix. Backed by a PostgreSQL database running in Docker.
+A FastAPI backend to remember people I have met at IT Sonix. Backed by a PostgreSQL database running in Docker.
 
 ---
 
