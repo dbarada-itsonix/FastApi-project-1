@@ -20,24 +20,20 @@ Once successfully implemented, test the backend by adding and updating some peop
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from pydantic_model import UserCreate, UserUpdate 
+from pydantic_model import UserCreate, UserUpdate
 from datetime import date
-import psycopg2
 import os
 import uvicorn
+from models import SessionLocal, User as ORMUser, Base, engine
 
 app = FastAPI(  title="Backend to remember people met at IT Sonix",
     description="API for managing people met at IT Sonix",
     version="1.0.0",)
 
-def get_connection():
-    return psycopg2.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
-        port=os.getenv("POSTGRES_PORT", "5432"),
-        database=os.getenv("POSTGRES_DB", "mydatabase"),
-        user=os.getenv("POSTGRES_USER", "myuser"),
-        password=os.getenv("POSTGRES_PASSWORD", "mypassword"),
-    )
+@app.on_event("startup")
+def on_startup():
+    # create tables if they don't exist (safe when using existing init.sql)
+    Base.metadata.create_all(bind=engine)
 
 @app.get("/")
 def read_root():
@@ -49,93 +45,77 @@ def read_item(person_id: int, q: str | None = None):
 
 @app.post("/persons")
 def create_user(user: UserCreate):
-    conn = get_connection()
-    cur = conn.cursor()
+    with SessionLocal() as db:
+        new_user = ORMUser(
+            first_name=user.first_name,
+            last_name=user.last_name,
+            position=user.position,
+            birthdate=user.birth_date,
+            comment=user.comment,
+        )
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
 
-    cur.execute(
-        """
-        INSERT INTO users (first_name, last_name, position, birthdate, comment)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING id, first_name, last_name, position, birthdate, comment;
-        """,
-        (user.first_name, user.last_name, user.position, user.birth_date, user.comment)
-    )
-
-    new_user = cur.fetchone()
-    conn.commit()
-
-    cur.close()
-    conn.close()
-
-    return {
-        "id": new_user[0],
-        "first_name": new_user[1],
-        "last_name": new_user[2],
-        "position": new_user[3],
-        "birthdate": str(new_user[4]) if new_user[4] is not None else None,
-        "comment": new_user[5],
-    }
+        return {
+            "id": new_user.id,
+            "first_name": new_user.first_name,
+            "last_name": new_user.last_name,
+            "position": new_user.position,
+            "birthdate": str(new_user.birthdate) if new_user.birthdate is not None else None,
+            "comment": new_user.comment,
+        }
 
 @app.get("/load_persons")
 def load_persons():
     """Load and return all users that are already registered in the DB."""
-    conn = get_connection()
-    cur = conn.cursor()
+    with SessionLocal() as db:
+        rows = db.query(ORMUser).order_by(ORMUser.id).all()
 
-    cur.execute(
-        """
-        SELECT id, first_name, last_name, position, birthdate, comment
-        FROM users
-        ORDER BY id;
-        """
-    )
+        persons = []
+        for r in rows:
+            persons.append({
+                "id": r.id,
+                "first_name": r.first_name,
+                "last_name": r.last_name,
+                "position": r.position,
+                "birthdate": str(r.birthdate) if r.birthdate is not None else None,
+                "comment": r.comment,
+            })
 
-    rows = cur.fetchall() 
-    cur.close()
-    conn.close()
-
-    persons = []
-    for r in rows:
-        persons.append({
-            "id": r[0],
-            "first_name": r[1],
-            "last_name": r[2],
-            "position": r[3],
-            "birthdate": str(r[4]) if r[4] is not None else None,
-            "comment": r[5],
-        })
-
-    return {"persons": persons}
+        return {"persons": persons}
 
 @app.post("/persons/{person_id}")
 def update_person(person_id: int, user: UserUpdate):
-    conn = get_connection()
-    cur = conn.cursor()
+    with SessionLocal() as db:
+        obj = db.get(ORMUser, person_id)
+        if obj is None:
+            return {"error": "person not found"}
 
-    cur.execute(
-        """
-        UPDATE users
-        SET first_name = %s, last_name = %s, position = %s, birthdate = %s, comment = %s
-        WHERE id = %s
-        RETURNING id, first_name, last_name, position, birthdate, comment;
-        """,
-        (user.first_name, user.last_name, user.position, user.birth_date, user.comment)
-    )
+        # update only provided fields
+        if user.first_name is not None:
+            obj.first_name = user.first_name
+        if user.last_name is not None:
+            obj.last_name = user.last_name
+        if user.position is not None:
+            obj.position = user.position
+        if user.birth_date is not None:
+            obj.birthdate = user.birth_date
+        if user.comment is not None:
+            obj.comment = user.comment
 
-    new_user = cur.fetchone()
-    conn.commit()
+        db.add(obj)
+        db.commit()
+        db.refresh(obj)
 
-    cur.close()
-    conn.close()
-
-    return {
-        "id": new_user[0],
-        "first_name": new_user[1],
-        "last_name": new_user[2],
-        "position": new_user[3],
-        "birthdate": str(new_user[4]) if new_user[4] is not None else None,
-        "comment": new_user[5],
-    }   
+        return {
+            "id": obj.id,
+            "first_name": obj.first_name,
+            "last_name": obj.last_name,
+            "position": obj.position,
+            "birthdate": str(obj.birthdate) if obj.birthdate is not None else None,
+            "comment": obj.comment,
+        }
 
 
 
